@@ -201,9 +201,12 @@ def main():
         print("Scraper failed to pull daily passwords from official site!")
         sys.exit(1)
 
-    # Discord can only color text inside small ```ansi blocks, which can't use the
-    # big header size. So each map gets its own embed: big bold text in a box,
-    # plus a colored bar on the left. Discord allows up to 10 embeds per message.
+    # Layout, top to bottom:
+    #   1. message text: the title (outside any box)
+    #   2. one embed per map: big bold name + code in a box, with its own bar color
+    #      (Discord can't color big text, so the colored bar carries the color)
+    #   3. a second small message: the source line (outside any box)
+    # Discord allows up to 10 embeds per message (we use 6).
     map_colors = {
         "Zero Dam": 0xF1C40F,      # yellow
         "Layali Grove": 0x2ECC71,  # green
@@ -223,13 +226,13 @@ def main():
             }
         )
 
-    # Title on the first embed, footer on the last
-    embeds[0]["title"] = "🔑 Delta Force - Daily Passwords"
-    embeds[0]["url"] = PAGE_URL
-    embeds[-1]["footer"] = {"text": "Official data scraped directly from playdeltaforce.com"}
+    # <...> around the link stops Discord adding a link preview
+    title = f"**[🔑 Delta Force - Daily Passwords](<{PAGE_URL}>)**"
+    footer_text = "-# Official data scraped directly from playdeltaforce.com"
 
     payload = {
         "username": "Daily Code Doors Bot",
+        "content": title,
         "embeds": embeds,
     }
 
@@ -238,8 +241,24 @@ def main():
         sys.exit(1)
 
     print("SUCCESS: Official passwords posted to Discord!")
-    publish_message(message)
 
+    # The source line goes in its own message so it sits below the boxes. If it
+    # fails we only warn: exiting with an error would make the workflow retry
+    # and post the codes a second time.
+    time.sleep(1)
+    footer_message = post_to_discord(
+        {"username": "Daily Code Doors Bot", "content": footer_text}
+    )
+    if footer_message is None:
+        print("WARNING: could not post the source line (codes were posted).")
+
+    publish_message(message)
+    if footer_message is not None:
+        publish_message(footer_message)
+
+
+if __name__ == "__main__":
+    main()
 
 if __name__ == "__main__":
     main()
