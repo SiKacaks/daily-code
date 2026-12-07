@@ -2,7 +2,7 @@ name: Daily Delta Force Codes Posting
 
 on:
   schedule:
-    - cron: '37 03 * * *'   # BACKUP: 03:37 UTC = 11:37 AM Malaysia time
+    - cron: '17 02 * * *'   # BACKUP: 03:37 UTC = 11:37 AM Malaysia time
   workflow_dispatch:         # PRIMARY: cron-job.org triggers this at 10:37 AM MYT
     inputs:
       force:
