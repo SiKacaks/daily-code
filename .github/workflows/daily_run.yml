@@ -2,7 +2,7 @@ name: Daily Delta Force Codes Posting
 
 on:
   schedule:
-    - cron: '37 01 * * *'
+    - cron: '17 01 * * *'
   workflow_dispatch:
 
 jobs:
