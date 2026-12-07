@@ -7,6 +7,7 @@ import requests
 from playwright.sync_api import sync_playwright
 
 WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
+BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN")  # optional: only needed for auto-publish
 PAGE_URL = "https://www.playdeltaforce.com/events/hq/en/"
 MAPS = ["Zero Dam", "Layali Grove", "Brakkesh", "Space City", "Tide Prison", "AZ3"]
 
@@ -109,17 +110,25 @@ def scrape_official_daily_passwords():
 
 
 def post_to_discord(payload):
-    """Post with a timeout, retrying on network errors and Discord rate limits."""
+    """Post via webhook. Returns the message dict on success, None on failure.
+
+    Uses ?wait=true so Discord returns the posted message (needed to publish it).
+    """
     for attempt in range(1, 4):
         try:
-            response = requests.post(WEBHOOK_URL, json=payload, timeout=15)
+            response = requests.post(
+                WEBHOOK_URL, json=payload, params={"wait": "true"}, timeout=15
+            )
         except requests.RequestException as e:
             print(f"Discord request error (attempt {attempt}): {e}")
             time.sleep(5)
             continue
 
         if response.status_code in (200, 204):
-            return True
+            try:
+                return response.json()
+            except ValueError:
+                return {}
 
         if response.status_code == 429:
             try:
@@ -131,9 +140,55 @@ def post_to_discord(payload):
             continue
 
         print(f"FAILED: Status {response.status_code}: {response.text}")
-        return False
+        return None
 
-    return False
+    return None
+
+
+def publish_message(message):
+    """Auto-click 'Publish' on an Announcement channel message (optional).
+
+    Never fails the run: the codes are already posted, and exiting with an error
+    here would make the workflow retry and post them a second time.
+    """
+    if not BOT_TOKEN:
+        print("DISCORD_BOT_TOKEN not set, skipping auto-publish.")
+        return
+
+    channel_id = message.get("channel_id")
+    message_id = message.get("id")
+    if not channel_id or not message_id:
+        print("Discord did not return the message ID, skipping auto-publish.")
+        return
+
+    url = f"https://discord.com/api/v10/channels/{channel_id}/messages/{message_id}/crosspost"
+    headers = {"Authorization": f"Bot {BOT_TOKEN}"}
+
+    for attempt in range(1, 4):
+        try:
+            response = requests.post(url, headers=headers, timeout=15)
+        except requests.RequestException as e:
+            print(f"Auto-publish request error (attempt {attempt}): {e}")
+            time.sleep(5)
+            continue
+
+        if response.status_code == 200:
+            print("SUCCESS: Message published to followers!")
+            return
+
+        if response.status_code == 429:
+            try:
+                wait = float(response.json().get("retry_after", 5))
+            except ValueError:
+                wait = 5
+            print(f"Rate limited while publishing, waiting {wait}s...")
+            time.sleep(min(wait, 30))
+            continue
+
+        print(f"Auto-publish failed: Status {response.status_code}: {response.text}")
+        return
+
+    print("Auto-publish gave up after 3 attempts.")
 
 
 def main():
@@ -146,46 +201,44 @@ def main():
         print("Scraper failed to pull daily passwords from official site!")
         sys.exit(1)
 
-    # One colored box per map, with the name and code together. Discord only
-    # supports colored text inside ```ansi code blocks, so each map gets its own.
-    # ANSI colors: 31 red, 32 green, 33 yellow, 34 blue, 35 pink, 36 cyan, 37 white
-    esc = "\u001b"
+    # Discord can only color text inside small ```ansi blocks, which can't use the
+    # big header size. So each map gets its own embed: big bold text in a box,
+    # plus a colored bar on the left. Discord allows up to 10 embeds per message.
     map_colors = {
-        "Zero Dam": "33",       # yellow
-        "Layali Grove": "32",   # green
-        "Brakkesh": "31",       # red
-        "Space City": "36",     # cyan
-        "Tide Prison": "35",    # pink
-        "AZ3": "34",            # blue
+        "Zero Dam": 0xF1C40F,      # yellow
+        "Layali Grove": 0x2ECC71,  # green
+        "Brakkesh": 0xE74C3C,      # red
+        "Space City": 0x1ABC9C,    # cyan
+        "Tide Prison": 0xE91E8C,   # pink
+        "AZ3": 0x3498DB,           # blue
     }
     width = max(len(item["name"]) for item in codes_data)
-    formatted_description = ""
+    embeds = []
     for item in codes_data:
-        color = map_colors.get(item["name"], "37")
         name = item["name"].ljust(width)
-        formatted_description += (
-            f"```ansi\n"
-            f"{esc}[{color}m{name}{esc}[0m  {esc}[1;{color}m{item['code']}{esc}[0m\n"
-            f"```\n"
+        embeds.append(
+            {
+                "color": map_colors.get(item["name"], 0x95A5A6),
+                "description": f"# 📍 `{name}  {item['code']}`",
+            }
         )
+
+    # Title on the first embed, footer on the last
+    embeds[0]["title"] = "🔑 Delta Force - Daily Passwords"
+    embeds[0]["url"] = PAGE_URL
+    embeds[-1]["footer"] = {"text": "Official data scraped directly from playdeltaforce.com"}
 
     payload = {
         "username": "Daily Code Doors Bot",
-        "embeds": [
-            {
-                "title": "🔑 Delta Force - Daily Passwords",
-                "url": PAGE_URL,
-                "color": 3066993,
-                "description": formatted_description,
-                "footer": {"text": "Official data scraped directly from playdeltaforce.com"},
-            }
-        ],
+        "embeds": embeds,
     }
 
-    if post_to_discord(payload):
-        print("SUCCESS: Official passwords posted to Discord!")
-    else:
+    message = post_to_discord(payload)
+    if message is None:
         sys.exit(1)
+
+    print("SUCCESS: Official passwords posted to Discord!")
+    publish_message(message)
 
 
 if __name__ == "__main__":
