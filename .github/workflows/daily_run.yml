@@ -2,12 +2,65 @@ name: Daily Delta Force Codes Posting
 
 on:
   schedule:
-    - cron: '17 01 * * *'
-  workflow_dispatch:
+    - cron: '37 03 * * *'   # BACKUP: 03:37 UTC = 11:37 AM Malaysia time
+  workflow_dispatch:         # PRIMARY: cron-job.org triggers this at 10:37 AM MYT
+    inputs:
+      force:
+        description: 'Run even if the bot already succeeded today'
+        type: boolean
+        default: false
+
+# One run at a time; a second trigger waits instead of running in parallel
+concurrency:
+  group: daily-delta-force-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read              # needed by the "already ran today" check
 
 jobs:
-  run-bot:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      skip: ${{ steps.guard.outputs.skip }}
+    steps:
+      - name: Skip if the bot already succeeded today
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" = "true" ]; then
+            echo "Force run requested, not skipping."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          today=$(date -u +%Y-%m-%d)
+          count=$(gh run list \
+            --repo "${{ github.repository }}" \
+            --workflow daily_run.yml \
+            --status success \
+            --created ">=$today" \
+            --json databaseId \
+            --jq 'length')
+
+          echo "Successful runs today (UTC): $count"
+          if [ "$count" -gt 0 ]; then
+            echo "Already posted today, skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  run-bot:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
       - name: Check out repo code
         uses: actions/checkout@v4.2.2
@@ -15,18 +68,48 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5.4.0
         with:
-          python-version: '3.10'
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
-      - name: Ensure Playwright System Dependencies
-        run: |
-          python -m playwright install-deps
-          python -m playwright install chromium
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
 
-      - name: Run Scraper Script
+      - name: Install Playwright (browser + system deps)
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
+
+      - name: Run scraper script (up to 3 attempts)
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python bot.py
+        run: |
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt"
+            if timeout 8m python bot.py; then
+              exit 0
+            fi
+            echo "Attempt $attempt failed, retrying in 30s..."
+            sleep 30
+          done
+          echo "All attempts failed"
+          exit 1
+
+      - name: Alert Discord on failure
+        if: failure()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          curl -s -H "Content-Type: application/json" \
+            -d "{\"content\": \"⚠️ Daily codes bot failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+            "$DISCORD_WEBHOOK_URL"
