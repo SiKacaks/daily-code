@@ -146,9 +146,28 @@ def main():
         print("Scraper failed to pull daily passwords from official site!")
         sys.exit(1)
 
+    # One colored box per map, with the name and code together. Discord only
+    # supports colored text inside ```ansi code blocks, so each map gets its own.
+    # ANSI colors: 31 red, 32 green, 33 yellow, 34 blue, 35 pink, 36 cyan, 37 white
+    esc = "\u001b"
+    map_colors = {
+        "Zero Dam": "33",       # yellow
+        "Layali Grove": "32",   # green
+        "Brakkesh": "31",       # red
+        "Space City": "36",     # cyan
+        "Tide Prison": "35",    # pink
+        "AZ3": "34",            # blue
+    }
+    width = max(len(item["name"]) for item in codes_data)
     formatted_description = ""
     for item in codes_data:
-        formatted_description += f"📍 **{item['name']}**\n# `{item['code']}`\n\n"
+        color = map_colors.get(item["name"], "37")
+        name = item["name"].ljust(width)
+        formatted_description += (
+            f"```ansi\n"
+            f"{esc}[{color}m{name}{esc}[0m  {esc}[1;{color}m{item['code']}{esc}[0m\n"
+            f"```\n"
+        )
 
     payload = {
         "username": "Daily Code Doors Bot",
