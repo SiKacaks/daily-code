@@ -201,12 +201,14 @@ def main():
         print("Scraper failed to pull daily passwords from official site!")
         sys.exit(1)
 
-    # Layout, top to bottom:
-    #   1. message text: the title (outside any box)
+    # ONE message, top to bottom, made only of embeds (Discord allows up to 10;
+    # we use 8):
+    #   1. a title-only embed
     #   2. one embed per map: big bold name + code in a box, with its own bar color
     #      (Discord can't color big text, so the colored bar carries the color)
-    #   3. a second small message: the source line (outside any box)
-    # Discord allows up to 10 embeds per message (we use 6).
+    #   3. a footer-only embed with the source line
+    # Title and footer are their own small embeds, so they are separate from the
+    # map boxes but still part of the same post.
     map_colors = {
         "Zero Dam": 0xF1C40F,      # yellow
         "Layali Grove": 0x2ECC71,  # green
@@ -216,7 +218,14 @@ def main():
         "AZ3": 0x3498DB,           # blue
     }
     width = max(len(item["name"]) for item in codes_data)
-    embeds = []
+
+    embeds = [
+        {
+            "title": "🔑 Delta Force - Daily Passwords",
+            "url": PAGE_URL,
+            "color": 3066993,
+        }
+    ]
     for item in codes_data:
         name = item["name"].ljust(width)
         embeds.append(
@@ -225,14 +234,15 @@ def main():
                 "description": f"# 📍 `{name}  {item['code']}`",
             }
         )
-
-    # <...> around the link stops Discord adding a link preview
-    title = f"**[🔑 Delta Force - Daily Passwords](<{PAGE_URL}>)**"
-    footer_text = "-# Official data scraped directly from playdeltaforce.com"
+    embeds.append(
+        {
+            "color": 0x4E5058,
+            "description": "-# Official data scraped directly from playdeltaforce.com",
+        }
+    )
 
     payload = {
         "username": "Daily Code Doors Bot",
-        "content": title,
         "embeds": embeds,
     }
 
@@ -242,23 +252,13 @@ def main():
 
     print("SUCCESS: Official passwords posted to Discord!")
 
-    # The source line goes in its own message so it sits below the boxes. If it
-    # fails we only warn: exiting with an error would make the workflow retry
-    # and post the codes a second time.
-    time.sleep(1)
-    footer_message = post_to_discord(
-        {"username": "Daily Code Doors Bot", "content": footer_text}
-    )
-    if footer_message is None:
-        print("WARNING: could not post the source line (codes were posted).")
+    # Nothing after the post may fail the run: a non-zero exit would make the
+    # workflow retry and post the codes a second time.
+    try:
+        publish_message(message)
+    except Exception as e:
+        print(f"WARNING: auto-publish error (the codes were already posted): {e}")
 
-    publish_message(message)
-    if footer_message is not None:
-        publish_message(footer_message)
-
-
-if __name__ == "__main__":
-    main()
 
 if __name__ == "__main__":
     main()
