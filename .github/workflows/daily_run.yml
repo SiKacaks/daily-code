@@ -2,7 +2,7 @@ name: Daily Delta Force Codes Posting
 
 on:
   schedule:
-    - cron: '17 02 * * *'   # BACKUP: 03:37 UTC = 11:37 AM Malaysia time
+    - cron: '37 03 * * *'   # BACKUP: 03:37 UTC = 11:37 AM Malaysia time
   workflow_dispatch:         # PRIMARY: cron-job.org triggers this at 10:37 AM MYT
     inputs:
       force:
@@ -75,20 +75,22 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Get Playwright version
+        id: pw-version
+        run: echo "version=$(pip show playwright | awk '/^Version:/ {print $2}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
-        id: pw-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          # Keyed on the installed Playwright version, because each version needs
+          # its own matching browser build.
+          key: playwright-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
 
       - name: Install Playwright (browser + system deps)
-        run: |
-          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
-            python -m playwright install-deps chromium
-          else
-            python -m playwright install --with-deps chromium
-          fi
+        # Always run: it skips the download if the right browser is already
+        # cached, and fetches it if the cache is missing or from another version.
+        run: python -m playwright install --with-deps chromium
 
       - name: Run scraper script (up to 3 attempts)
         env:
